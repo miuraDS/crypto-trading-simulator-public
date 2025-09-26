@@ -1,0 +1,6 @@
+numpy
+pandas
+pydantic
+pyarrow
+optuna
+sortedcontainers
