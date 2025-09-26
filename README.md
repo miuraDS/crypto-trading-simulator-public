@@ -1,7 +1,3 @@
-了解しました！
-`crypto-trading-simulator` の README に **シミュレーション利回り** や **各時間における資産配分の時系列データ** を Example Outputs に追記した修正版を作成しました。
-
-```markdown
 # Crypto Trading Simulator
 
 A Python-based simulator for backtesting trading strategies on cryptocurrency OHLCV data.
@@ -24,19 +20,17 @@ This repository demonstrates financial engineering and algorithmic trading skill
 
 ## 📂 Repository Structure
 ```
-
 crypto-trading-simulator/
 ├── README.md
 ├── requirements.txt          # Dependencies
 ├── data/                     # Input OHLCV data + simulation results
 ├── notebooks/                # Example notebooks for strategies & results
 └── src/
-├── strategies/           # Trading strategies (rule-based, indicator-based)
-├── simulator/            # Core backtesting engine
-├── evaluation/           # Performance metrics & reporting
-└── visualization/        # Equity curve, PnL, and trade visualization
-
-````
+    ├── strategies/           # Trading strategies (rule-based, indicator-based)
+    ├── simulator/            # Core backtesting engine
+    ├── evaluation/           # Performance metrics & reporting
+    └── visualization/        # Equity curve, PnL, and trade visualization
+```
 
 ---
 
@@ -48,7 +42,7 @@ cd crypto-trading-simulator
 
 # Install dependencies
 pip install -r requirements.txt
-````
+```
 
 ---
 
@@ -99,7 +93,7 @@ python src/visualization/plot_equity.py \
 
 ### Portfolio Allocation (time-series)
 
-| timestamp           | cash    | btc\_value | portfolio\_total |
+| timestamp           | cash    | btc_value | portfolio_total |
 | ------------------- | ------- | ---------- | ---------------- |
 | 2025-01-01 00:00:00 | 10000.0 | 0.0        | 10000.0          |
 | 2025-01-01 10:00:00 | 7900.0  | 2100.0     | 10000.0          |
@@ -126,12 +120,3 @@ This project is licensed under the MIT License.
 Feel free to use, modify, and share.
 
 ---
-
-```
-
----
-
-この追記により、**「利回り」「時間ごとの資産配分」も出力されること** を明確にアピールできるようになりました。
-
-👉 ご希望に応じて、この README の Example Outputs に「**複数戦略の比較表（例: MAクロス vs ATRブレイクアウトの利回り比較）**」も入れますか？
-```
