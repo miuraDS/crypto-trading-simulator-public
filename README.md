@@ -6,7 +6,8 @@ This repository demonstrates financial engineering and algorithmic trading skill
 ---
 
 ## 🚀 Features
-- Load preprocessed OHLCV data (from [crypto-data-pipeline](https://github.com/your-username/crypto-data-pipeline))
+
+- Load preprocessed OHLCV data (from [crypto-data-pipeline](https://github.com/miuraDS/crypto-data-pipeline))
 - Simulate trading strategies (long/short, stop-loss, take-profit, etc.)
 - Incorporate volatility indicators such as ATR (Average True Range)
 - Calculate performance metrics:
@@ -19,6 +20,7 @@ This repository demonstrates financial engineering and algorithmic trading skill
 ---
 
 ## 📂 Repository Structure
+
 ```
 crypto-trading-simulator/
 ├── README.md
@@ -35,6 +37,7 @@ crypto-trading-simulator/
 ---
 
 ## ⚙️ Installation
+
 ```bash
 # Clone the repository
 git clone https://github.com/your-username/crypto-trading-simulator.git
@@ -86,10 +89,10 @@ python src/visualization/plot_equity.py \
 
 ### Performance Metrics
 
-* **Cumulative Return**: +12.5%
-* **Annualized Yield (利回り)**: 18.3%
-* **Sharpe Ratio**: 1.35
-* **Max Drawdown**: -4.8%
+- **Cumulative Return**: +12.5%
+- **Annualized Yield (利回り)**: 18.3%
+- **Sharpe Ratio**: 1.35
+- **Max Drawdown**: -4.8%
 
 ### Portfolio Allocation (time-series)
 
@@ -107,10 +110,10 @@ python src/visualization/plot_equity.py \
 
 ## 🔮 Future Work
 
-* Add support for portfolio-level backtesting (multiple symbols)
-* Integrate advanced indicators (RSI, MACD, Bollinger Bands, etc.)
-* Support reinforcement learning or optimization-based strategy search
-* Deploy results dashboard with Streamlit
+- Add support for portfolio-level backtesting (multiple symbols)
+- Integrate advanced indicators (RSI, MACD, Bollinger Bands, etc.)
+- Support reinforcement learning or optimization-based strategy search
+- Deploy results dashboard with Streamlit
 
 ---
 
