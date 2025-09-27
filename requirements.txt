@@ -4,3 +4,5 @@ pydantic
 pyarrow
 optuna
 sortedcontainers
+Cython
+setuptools

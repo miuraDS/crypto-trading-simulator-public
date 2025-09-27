@@ -13,3 +13,12 @@ data/
 # IDE settings
 .vscode/
 .idea/
+
+# Cython build artifacts
+build/
+**/*.c
+*.so
+
+# Original trading modules
+src/trading_modules/module_v93.py
+src/trading_modules/module_v93_kaggle.py

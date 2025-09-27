@@ -1,36 +1,57 @@
-# %% [markdown]
-# # ライブラリのインポート
+'''
+This script performs hyperparameter optimization for a trading bot using Optuna.
 
-# %%
-import math
+It defines an 'objective' function that runs a backtest with a given set of
+hyperparameters. The script loads historical OHLCV data, simulates trading,
+and evaluates the performance based on the final net profit.
+
+The main execution block sets up an Optuna study, using a SQLite database for
+storage to allow for pausing and resuming optimization. It handles loading previous
+studies, enqueuing pre-defined good parameters, and running the optimization process.
+'''
+
 import datetime
 from datetime import datetime, timezone, timedelta, date
-
-from typing import Literal, List, Dict, Any, Iterable, Union,  Optional, Tuple, Set
-
-
-from decimal import Decimal, ROUND_DOWN, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, getcontext
-from pydantic import BaseModel, Field, PrivateAttr
-from sortedcontainers import SortedSet
-
-getcontext().prec = 20
+import math
+from decimal import Decimal, getcontext
+from pathlib import Path
+from typing import Dict, Any
 
 import numpy as np
-import pandas as pd
-# 表示設定：すべてのカラムを表示
-from pathlib import Path
 import optuna
+import pandas as pd
 from optuna.trial import TrialState
 
-from modules.module_v93 import *
+# Assuming 'module_v93' contains the core trading logic and data models.
+# The actual source code for this module is not available here.
+from trading_modules.module_v93 import (
+    AssetLog,
+    Configs,
+    Dfs,
+    LogPaths,
+    MarketConfig,
+    OrderLog,
+    RateConfig,
+    TradingConfig,
+    get_pre_best_params_and_adjust_types,
+    load_ohlcv,
+    main,
+    normalize_log_df,
+    ohlcv,
+)
 
-# %%
-symbol = 'BTC'
-today_str: str = '20250904'
-start_year: int = 2025
+# --- Global Configuration ---
+# Set precision for Decimal calculations
+getcontext().prec = 20
 
-# 1. シンボルごとの設定を辞書にまとめる
-market_params = {
+# --- Backtest Configuration ---
+SYMBOL = 'BTC'
+TODAY_STR: str = '20250904'
+START_YEAR: int = 2025
+MONTHLY_CASH_INJECTION = Decimal("50000")
+
+# Market-specific parameters like tick sizes and fees
+MARKET_PARAMS: Dict[str, Dict[str, Decimal]] = {
     'ETH': {
         'size_tick': Decimal("0.0001"),
         'price_tick': Decimal("1"),
@@ -52,12 +73,46 @@ market_params = {
         'fee': Decimal("-0.0003"),
     },
 }
+CURRENT_MARKET_PARAMS = MARKET_PARAMS[SYMBOL]
 
-# 2. 現在のシンボルに応じた設定を取得
-current_market_params = market_params[symbol]
 
-# %%
-def objective(trial):
+def save_logs(trading_logs: Dfs, configs: Configs):
+    """
+    Saves order and asset logs to Parquet files.
+
+    Converts object columns to strings to prevent potential issues with PyArrow.
+    Args:
+        trading_logs: The container for log DataFrames.
+        configs: The configuration object containing file paths.
+    """
+    for col in trading_logs.order_log.select_dtypes(include="object").columns:
+        trading_logs.order_log[col] = trading_logs.order_log[col].astype(str)
+
+    for col in trading_logs.asset_log.select_dtypes(include="object").columns:
+        trading_logs.asset_log[col] = trading_logs.asset_log[col].astype(str)
+
+    trading_logs.order_log.to_parquet(configs.paths.order_log_path, index=False)
+    trading_logs.asset_log.to_parquet(configs.paths.asset_log_path, index=False)
+
+
+def objective(trial: optuna.Trial) -> float:
+    """
+    The objective function for Optuna optimization.
+
+    This function defines the hyperparameters to be tuned, runs a backtest simulation,
+    and returns a score to be maximized.
+
+    Args:
+        trial: An Optuna Trial object used to suggest hyperparameters.
+
+    Returns:
+        The net profit of the backtest, which Optuna will try to maximize.
+
+    Raises:
+        optuna.exceptions.TrialPruned: If the trial's performance is poor
+                                       early in the backtest.
+    """
+    # Define the hyperparameter search space
     rate_config = RateConfig(
         lower_rate=Decimal(str(trial.suggest_float("lower_rate", 0.990, 0.999, log=True))),
         lower_rate_atr_buy=Decimal(str(trial.suggest_float("lower_rate_atr_buy", 0.01, 1.0, log=True))),
@@ -69,223 +124,166 @@ def objective(trial):
         upper_prices_gap=Decimal(str(trial.suggest_float("upper_prices_gap", 0.0001, 0.01, log=True))),
         lower_prices_gap=Decimal(str(trial.suggest_float("lower_prices_gap", 0.0001, 0.01, log=True))),
     )
-    # ✅ 設定されたパラメータを表示
-    print(rate_config)
+    print(f"Trial {trial.number} Parameters: {rate_config}")
+
+    # Set up configurations
     trading_config = TradingConfig(
-    market=MarketConfig(
-        size_tick=current_market_params['size_tick'],
-        price_tick=current_market_params['price_tick'],
-        fee=current_market_params['fee'],
-    ),
-    rate=rate_config,
+        market=MarketConfig(
+            size_tick=CURRENT_MARKET_PARAMS['size_tick'],
+            price_tick=CURRENT_MARKET_PARAMS['price_tick'],
+            fee=CURRENT_MARKET_PARAMS['fee'],
+        ),
+        rate=rate_config,
     )
     paths = LogPaths(
-        symbol=symbol,
-        start_year=start_year,
+        symbol=SYMBOL,
+        start_year=START_YEAR,
         trial_num=trial.number,
-        today_str=today_str,
+        today_str=TODAY_STR,
     )
+    configs = Configs(trading=trading_config, paths=paths)
 
-    configs = Configs(
-        trading=trading_config,
-        paths=paths
-    )
+    # Load data and initialize log dataframes
+    ohlcv_df, trading_logs = load_ohlcv(configs=configs)
 
-    ohlcv_df, dfs = load_ohlcv(configs=configs)
-    # ohlcv_df = ohlcv_df.rename(columns={
-    # "op": "open",
-    # "hi": "high",
-    # "lo": "low",
-    # "cl": "close"
-    # })
-
-    # ohlcv_df = culculate_atr(ohlcv_df=ohlcv_df, window_size=window_size)
-
-    previous_month = None
+    previous_month_info = None
     previous_year = None
 
+    # Main backtest loop
     for i in range(len(ohlcv_df)):
-        ohlcv_record = ohlcv_df.iloc[i]                # 今回処理する1行
-
-        # インデックスが timestamp の場合は index を取得
-        timestamp = ohlcv_record.name if ohlcv_df.index.name == "timestamp" else ohlcv_record["timestamp"]
+        current_row = ohlcv_df.iloc[i]
+        timestamp = current_row.name if ohlcv_df.index.name == "timestamp" else current_row["timestamp"]
 
         ohlcv_record = ohlcv(
             timestamp=timestamp,
-            open=Decimal(str(ohlcv_record["op"])),
-            high=Decimal(str(ohlcv_record["hi"])),
-            low=Decimal(str(ohlcv_record["lo"])),
-            close=Decimal(str(ohlcv_record["cl"])),
-            atr=Decimal(str(ohlcv_record["atr"])),
-            volume=Decimal(str(ohlcv_record["volume"]))
+            open=Decimal(str(current_row["op"])),
+            high=Decimal(str(current_row["hi"])),
+            low=Decimal(str(current_row["lo"])),
+            close=Decimal(str(current_row["cl"])),
+            atr=Decimal(str(current_row["atr"])),
+            volume=Decimal(str(current_row["volume"]))
         )
 
-        dfs = main(configs=configs, dfs=dfs, ohlcv_record=ohlcv_record)
+        # Execute the core trading logic for the current timestep
+        trading_logs = main(configs=configs, dfs=trading_logs, ohlcv_record=ohlcv_record)
 
-        # もし前回の月と異なる場合は、月初めの処理を行う
-        current_month = (ohlcv_record.timestamp.year, ohlcv_record.timestamp.month)
+        # --- Monthly and Yearly Processing ---
+        current_month_info = (ohlcv_record.timestamp.year, ohlcv_record.timestamp.month)
 
-        if previous_year is None:
-            previous_year = current_month[0]
-            print(f"Year changed: {current_month[0]}")
-        elif current_month[0] != previous_year:
-            # 年が変わった場合、前年の月を更新
-            previous_year = current_month[0]
+        if previous_year != current_month_info[0]:
+            previous_year = current_month_info[0]
+            print(f"Year changed: {previous_year}")
 
-            print(f"Year changed: {current_month[0]}")
+        if previous_month_info != current_month_info:
+            if previous_month_info is not None:  # Avoid injection on the very first month
+                last_idx = trading_logs.asset_log.index[-1]
+                for col in ["cash", "total_principal", "total_assets"]:
+                    trading_logs.asset_log.at[last_idx, col] += MONTHLY_CASH_INJECTION
+                print(f"Injected {MONTHLY_CASH_INJECTION} at the start of {current_month_info[0]}-{current_month_info[1]:02d}")
+                
+                # Save logs monthly
+                save_logs(trading_logs, configs)
+                trading_logs = normalize_log_df(trading_logs)
 
-        if previous_month is None:
-            previous_month = current_month
-        elif current_month != previous_month:
-            last_idx = dfs.asset_log.index[-1]
+            previous_month_info = current_month_info
 
-            for col in ["cash", "total_principal", "total_assets"]:
-                dfs.asset_log.at[last_idx, col] += 50000
-            print(f"{current_month[0]}年{current_month[1]}月：所持金+50000")
+        # --- Pruning Conditions ---
+        last_asset_log = trading_logs.asset_log.iloc[-1]
 
-            # Parquetとして保存（indexは保存しない）
-            # object型の列を全部strに変換（PyArrowが怒りやすいので事前に対応）
-            for col in dfs.order_log.select_dtypes(include="object").columns:
-                dfs.order_log[col] = dfs.order_log[col].astype(str)
-
-            for col in dfs.asset_log.select_dtypes(include="object").columns:
-                dfs.asset_log[col] = dfs.asset_log[col].astype(str)
-
-            dfs.order_log.to_parquet(configs.paths.order_log_path, index=False)
-            dfs.asset_log.to_parquet(configs.paths.asset_log_path, index=False)
-            dfs = normalize_log_df(dfs)
-
-            previous_month = current_month
-
-        # ここで枝刈り条件を評価
-        if dfs.asset_log.iloc[-1]["cash"] < rate_config.initial_buy_money:
-            print(f"Trial {trial.number}: Cash ({dfs.asset_log.iloc[-1]['cash']}) is less than initial buy money ({rate_config.initial_buy_money}). Pruning this trial.")
-            for col in dfs.asset_log.select_dtypes(include="object").columns:
-                dfs.asset_log[col] = dfs.asset_log[col].astype(str)
-            dfs.asset_log.to_parquet(configs.paths.asset_log_path, index=False)
-            dfs = normalize_log_df(dfs)
-
-            raise optuna.exceptions.TrialPruned() # 枝刈りを行う
-
-        # 条件を満たす行があるか確認
-        if ( (dfs.asset_log['trasaction_num'] >= 1000) & (dfs.asset_log['cript'] == 0) ).any():
-            print(f"Trial {trial.number}: 保有暗号資産が0になったので枝狩りします。")
-            for col in dfs.asset_log.select_dtypes(include="object").columns:
-                dfs.asset_log[col] = dfs.asset_log[col].astype(str)
-            dfs.asset_log.to_parquet(configs.paths.asset_log_path, index=False)
-            dfs = normalize_log_df(dfs)
+        # Prune if cash falls below the initial buy amount
+        if last_asset_log["cash"] < rate_config.initial_buy_money:
+            print(f"Trial {trial.number}: Pruning. Cash ({last_asset_log['cash']}) is less than initial buy money ({rate_config.initial_buy_money}).")
+            save_logs(trading_logs, configs)
             raise optuna.exceptions.TrialPruned()
 
+        # Prune if crypto holdings are liquidated after a significant number of transactions
+        if ((trading_logs.asset_log['trasaction_num'] >= 1000) & (trading_logs.asset_log['cript'] == 0)).any():
+            print(f"Trial {trial.number}: Pruning. Crypto assets sold off after 1000 transactions.")
+            save_logs(trading_logs, configs)
+            raise optuna.exceptions.TrialPruned()
+
+    # Final log save at the end of the backtest
+    save_logs(trading_logs, configs)
+    
+    final_assets = trading_logs.asset_log["total_assets"].iloc[-1]
+    total_principal = trading_logs.asset_log["total_principal"].iloc[-1]
+    net_profit = final_assets - total_principal
+    
+    return net_profit
 
 
-    for col in dfs.asset_log.select_dtypes(include="object").columns:
-        dfs.asset_log[col] = dfs.asset_log[col].astype(str)
-    dfs.asset_log.to_parquet(configs.paths.asset_log_path, index=False)
-    dfs = normalize_log_df(dfs)
+def enqueue_if_not_exists(study: optuna.Study, params: Dict[str, Any]):
+    """
+    Enqueues a trial with the given parameters if it hasn't been tried before.
 
-    return dfs.asset_log["total_assets"].iloc[-1] - dfs.asset_log["total_principal"].iloc[-1]  # または純利益やドローダウン等
+    Args:
+        study: The Optuna study object.
+        params: A dictionary of parameters to check and enqueue.
+    """
+    existing_params = [t.params for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
+    if params not in existing_params:
+        study.enqueue_trial(params)
+        print(f"Enqueued trial with params: {params}")
+    else:
+        print(f"Skipped (already tried): {params}")
 
-# %%
+
 if __name__ == "__main__":
+    # --- Optuna Study Setup ---
     paths = LogPaths()
-    pre_best_params_list = get_pre_best_params_and_adjust_types(paths.pre_best_params_path)
-    # ✅ 読み込み用のDBを指定してstudyを作成
+    study_name = f"GMO_{paths.symbol}_after{paths.start_year}"
+    storage_name = f"sqlite:///{paths.optuna_db_path}"
 
+    # Create the database file if it doesn't exist
     if not paths.optuna_db_path.exists():
-        open(paths.optuna_db_path, 'w').close()  # 空のファイルを作成
-        print(f"new create {paths.optuna_db_path}")
+        paths.optuna_db_path.touch()
+        print(f"Created new database file at: {paths.optuna_db_path}")
 
-    # パラメータの相関を考慮して最適化
-    sampler = optuna.samplers.TPESampler(multivariate=True,consider_prior=False, n_startup_trials=50)
+    # Use a sampler that considers parameter correlations
+    sampler = optuna.samplers.TPESampler(multivariate=True, n_startup_trials=50)
 
-    checkpoint_filename_save = f"sqlite:///{paths.optuna_db_path}"
-
-    # SQLiteまたはその他のストレージからstudyをロード
-    # study = optuna.load_study(study_name="GMO_" + paths.symbol, storage=checkpoint_filename_save)
-    study_name = "GMO_" + paths.symbol + f"after{paths.start_year}"
+    # Load or create the study
     try:
-        study = optuna.load_study(
-            study_name=study_name,
-            storage=checkpoint_filename_save,
-        )
+        study = optuna.load_study(study_name=study_name, storage=storage_name)
+        print(f"Loaded existing study: {study_name}")
     except KeyError:
-        print(f"Study {study_name} not found. Creating a new one.")
+        print(f"Study '{study_name}' not found. Creating a new one.")
         study = optuna.create_study(
             study_name=study_name,
-            storage=checkpoint_filename_save,
-            sampler=sampler,  # 任意
-            direction="maximize"  # または "minimize"
+            storage=storage_name,
+            sampler=sampler,
+            direction="maximize"
         )
 
-    # 再試行対象となる失敗・未完了の試行を取得
-    retry_trials = [t for t in study.trials if t.state != TrialState.COMPLETE]
-
-    print(f"対象の再試行数: {len(retry_trials)}")
-
-    for t in retry_trials:
-        print(f"⏳ Trial {t.number} を再試行中...")
-
-        try:
-            trial = NumberedFixedTrial(number=t.number, params=t.params)
-            score = objective(trial)
-
-            # 再実行結果を COMPLETE 状態として反映
-            # study.tell(t, TrialState.COMPLETE, values=[score])
-            study.tell(trial=t.number, values=[score], state=TrialState.COMPLETE)
-
-
-            print(f"✅ Trial {t.number} を再実行・登録しました。score={score}")
-        except Exception as e:
-            print(f"❌ Trial {t.number} の再実行に失敗しました: {e}")
-
-    def enqueue_if_not_exists(study, params: dict):
-        # 既存の全パラメータ（辞書）を取得
-        existing_params = [t.params for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
-
-        # 同じパラメータがすでに存在していないか確認
-        if params not in existing_params:
-            study.enqueue_trial(params)
-            print(f"✅ Enqueued: {params}")
-        else:
-            print(f"⏭️ Skipped (already tried): {params}")
-
-    for params in pre_best_params_list:
-        enqueue_if_not_exists(study, params)
-        # study.enqueue_trial(params)
-
-    # 最適化試行が存在しない場合は1件だけ実行
+    # --- Enqueue Previous Best Parameters ---
+    # This helps the optimizer start from a good baseline
+    pre_best_params_list = get_pre_best_params_and_adjust_types(paths.pre_best_params_path)
+    if pre_best_params_list:
+        print("Enqueuing previously found best parameters...")
+        for params in pre_best_params_list:
+            enqueue_if_not_exists(study, params)
+    
+    # --- Run Optimization ---
+    # If the study is new, run a few initial trials to get started.
     if len(study.trials) == 0:
-        print("No trials found in the database. Running optimization...")
+        print("No trials found. Running a few initial trials...")
         study.optimize(objective, n_trials=4, n_jobs=1)
 
-    # COMPLETEな試行があるか確認してからbest_trial取得
-    complete_trials = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
-
+    # Display current best trial if any are complete
+    complete_trials = [t for t in study.trials if t.state == TrialState.COMPLETE]
     if not complete_trials:
-        print("No valid (COMPLETE) trials found yet. Skipping best_trial output.")
+        print("No valid (COMPLETE) trials found yet. Starting new optimization.")
     else:
         best_trial = study.best_trial
-        print(f"現時点の最適なパラメータ: {best_trial.params}")
-        print("最適化されたリターン:", best_trial.value)
+        print(f"Current best return: {best_trial.value}")
+        print(f"Current best parameters: {best_trial.params}")
 
-    print("Starting optimization...")
+    print("Starting new optimization run...")
     study.optimize(objective, n_trials=100, n_jobs=1)
-    print("Optimization completed.")
+    print("Optimization run completed.")
 
-    # ✅ 結果の表示
-    print(f"Best trial: {study.best_trial.params}")
-
-    # ✅ 最適なハイパーパラメータを取得
-    best_params = study.best_params.copy()  # コピーして変更可能にする
-
-
-
-
-
-# %%
-# study.trials
-
-# %%
-
-
-
+    # --- Final Results ---
+    print("\n--- Optimization Finished ---")
+    print(f"Best trial number: {study.best_trial.number}")
+    print(f"Best return: {study.best_trial.value}")
+    print(f"Best parameters: {study.best_trial.params}")
